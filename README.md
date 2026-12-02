@@ -2,7 +2,7 @@
 
 Windows 校园网连接工具，支持连接已保存的 Wi-Fi，并自动填写深澜 SRun 认证页面。
 
-![软件界面](docs/screenshot.png)
+![校园网一键连接 1.3.5 全屏截图，左侧是连接配置，右侧是连接状态和运行记录](docs/screenshot.png)
 
 截图中的 Wi-Fi 名称、认证网址、账号和密码均为示例。
 
