@@ -3,4 +3,5 @@ webview2.nupkg
 dist/
 release/
 artifacts/
+native/target/
 *.user

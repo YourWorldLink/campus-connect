@@ -18,8 +18,10 @@ namespace CampusConnect
         static Color Ink { get { return Theme.Ink; } }
         static Color Muted { get { return Theme.Muted; } }
         readonly TextBox ssid = new TextBox(), url = new TextBox(), username = new TextBox(), password = new TextBox();
-        readonly CheckBox auto = new CheckBox(), startWithWindows = new CheckBox();
-        readonly Label status = new Label(), detail = new Label(), stepWifi = new Label(), stepPortal = new Label(), stepOnline = new Label();
+        readonly ToggleSwitch auto = new ToggleSwitch(), startWithWindows = new ToggleSwitch();
+        readonly Label status = new Label(), detail = new Label();
+        const string ConnectedTitle = "已连接";
+        bool onlineConfirmed;
         readonly TimelineLog log = new TimelineLog();
         readonly ActionButton connect = new ActionButton(), cancel = new ActionButton(), save = new ActionButton();
         readonly PageDeck tabs = new PageDeck();
@@ -103,7 +105,7 @@ namespace CampusConnect
             Text = "校园网一键连接";
             var work = Screen.PrimaryScreen.WorkingArea;
             Size = new Size(Math.Min(1420, work.Width - 40), Math.Min(830, work.Height - 36));
-            MinimumSize = new Size(1060, 740);
+            MinimumSize = new Size(1060, Math.Min(740, work.Height));
             FormBorderStyle = FormBorderStyle.None;
             MaximizedBounds = work;
             StartPosition = FormStartPosition.CenterScreen;
@@ -170,45 +172,11 @@ namespace CampusConnect
                 Font = Theme.Font(size * 1.4F, bold),
                 TextAlign = ContentAlignment.MiddleLeft, ForeColor = Ink, Margin = Padding.Empty };
         }
-        void StyleButton(Button button, string text, bool primary = false)
-        {
-            button.Text = text;
-            button.AutoSize = false;
-            button.Height = 40;
-            button.Width = primary ? 162 : 112;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderColor = primary ? Teal : Color.FromArgb(216, 225, 227);
-            button.FlatAppearance.BorderSize = primary ? 0 : 1;
-            button.BackColor = primary ? Teal : Color.White;
-            button.ForeColor = primary ? Color.White : Ink;
-            button.Cursor = Cursors.Hand;
-            button.Margin = new Padding(8, 0, 0, 0);
-        }
         static void AddRow(TableLayoutPanel panel, Control control, int height)
         {
             int row = panel.RowCount++;
             panel.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             panel.Controls.Add(control, 0, row);
-        }
-        void AddField(TableLayoutPanel panel, string caption, TextBox box)
-        {
-            AddRow(panel, LabelText(caption, 11.5F, true), 34);
-            var holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 7, 10, 5), BackColor = Color.FromArgb(246, 249, 250), Margin = new Padding(0, 0, 0, 2) };
-            holder.Paint += (sender, e) => { using (var pen = new Pen(Color.FromArgb(221, 230, 232))) e.Graphics.DrawRectangle(pen, 0, 0, holder.Width - 1, holder.Height - 1); };
-            box.BorderStyle = BorderStyle.None;
-            box.BackColor = holder.BackColor;
-            box.Dock = DockStyle.Fill;
-            box.Font = new Font(Font.FontFamily, 12);
-            holder.Controls.Add(box);
-            AddRow(panel, holder, 40);
-        }
-        static void InitStep(Label label, string text)
-        {
-            label.Text = text;
-            label.Dock = DockStyle.Fill;
-            label.TextAlign = ContentAlignment.MiddleLeft;
-            label.ForeColor = Muted;
-            label.Margin = Padding.Empty;
         }
         void ApplySettings()
         {
@@ -220,7 +188,7 @@ namespace CampusConnect
             try { startWithWindows.Checked = String.IsNullOrEmpty(screenshot) && Startup.IsEnabled(); }
             catch (Exception ex) { WriteLog("无法读取开机自启动设置（" + ex.GetType().Name + "）。"); }
             accountValue.Text = settings.HasCredentials ? "已填写" : "未认证";
-            recentValue.Text = String.IsNullOrEmpty(settings.LastConnected) ? "--" : settings.LastConnected.Replace(" ", "\n");
+            recentValue.Text = String.IsNullOrEmpty(settings.LastConnected) ? "暂无记录" : settings.LastConnected;
             networkValue.Text = String.IsNullOrEmpty(settings.Ssid) ? "当前网络" : "校园 Wi-Fi";
             if (status.Text == "等待连接") SetStatus(settings.HasCredentials ? "准备连接" : "等待配置", settings.HasCredentials ? "账号已保存，可以连接校园网。" : "先在连接配置中填写认证网址、账号和密码。", false);
         }
@@ -232,21 +200,41 @@ namespace CampusConnect
                 MonitorConnection = settings.MonitorConnection, Provider = settings.Provider };
             Validation.Check(updated, connecting);
             SettingsStore.Save(updated);
+            bool changedTarget = settings.Ssid != updated.Ssid || settings.PortalUrl != updated.PortalUrl ||
+                settings.Username != updated.Username || settings.Password != updated.Password;
             settings = updated;
             pendingProfile = null;
+            if (changedTarget)
+            {
+                onlineConfirmed = false;
+                monitorArmed = false;
+                connect.Text = "连接网络";
+            }
+            if (onlineConfirmed && !connecting) return;
+            if (!connecting)
+                SetStatus("配置已保存", settings.HasCredentials ? "现在可以连接校园网。" : "请补全账号和密码后连接。", false);
             accountValue.Text = settings.HasCredentials ? "已填写" : "未认证";
             networkValue.Text = String.IsNullOrEmpty(settings.Ssid) ? "当前网络" : "校园 Wi-Fi";
         }
         async void OnShown(object sender, EventArgs e)
         {
-            WriteLog(settings.HasCredentials ? "工具已就绪。配置已载入，可以连接校园网。" : "工具已就绪。首次使用请填写 SSID、账号和密码。");
             if (!String.IsNullOrEmpty(screenshot))
             {
+                // These events are only for the public screenshot. Never call MarkOnline here.
+                log.Add("08:30:00", "已载入示例配置。");
+                log.Add("08:30:01", "正在连接指定 Wi-Fi。");
+                log.Add("08:30:03", "Wi-Fi 连接步骤完成，检查当前网络。");
+                log.Add("08:30:05", "认证页面已打开。");
+                log.Add("08:30:06", "已提交校园网认证，正在检查网络。");
+                log.Add("08:30:08", "网络连通检查通过，可以开始上网了。");
+                ShowConnected("网络连通检查通过，可以开始上网了。", "09-01 08:30:08", true);
                 await Task.Delay(500);
                 using (var bitmap = new Bitmap(Width, Height)) { DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height)); bitmap.Save(screenshot); }
                 Close();
                 return;
             }
+            WriteLog(settings.HasCredentials ? "配置已载入，可以连接校园网。" : "首次使用请填写 SSID、账号和密码。");
+
             if (LaunchPolicy.ShouldConnect(preview, autostart, settings.AutoConnect, settings.HasCredentials))
             {
                 if (autostart)
@@ -272,13 +260,16 @@ namespace CampusConnect
             if (trayIcon != null)
             {
                 trayIcon.Text = "校园网一键连接 - " + title;
-                trayIcon.Icon = error || title == "需要页面操作" ? SystemIcons.Warning : title == "已连接，可以上网" ? SystemIcons.Information : Icon ?? SystemIcons.Application;
+                trayIcon.Icon = error || title == "需要页面操作" ? SystemIcons.Warning : title == ConnectedTitle ? SystemIcons.Information : Icon ?? SystemIcons.Application;
             }
             status.ForeColor = error ? Color.FromArgb(255, 211, 178) : Color.White;
-            if (error) connectionValue.Text = "未完成";
-            else if (title == "正在连接") connectionValue.Text = "连接中";
-            else if (title == "正在认证") { connectionValue.Text = "Wi-Fi 就绪"; accountValue.Text = "认证中"; }
-            else if (title == "已取消") { connectionValue.Text = "已取消"; accountValue.Text = "未确认"; }
+            if (error || title == "已取消")
+            {
+                onlineConfirmed = false;
+                connect.Text = "连接网络";
+            }
+            if (title == "正在认证") accountValue.Text = "认证中";
+            else if (title == "已取消" || (error && accountValue.Text == "认证中")) accountValue.Text = "未确认";
         }
         string Redact(string value)
         {
@@ -320,7 +311,7 @@ namespace CampusConnect
             if (card != null)
             {
                 card.Fill = dark ? DarkBackground(colors[2]) : colors[2];
-                card.Border = dark ? Theme.Line : colors[3];
+                card.Border = dark ? (colors[3] == colors[2] ? card.Fill : Theme.Line) : colors[3];
             }
             var icon = control as IconView;
             if (icon != null && !icon.Disc)
@@ -334,18 +325,16 @@ namespace CampusConnect
         static Color DarkBackground(Color color)
         {
             if (color == Color.Transparent || color.IsEmpty || color.A == 0) return color;
-            if (color.ToArgb() == Theme.Canvas.ToArgb() || color.ToArgb() == Theme.Surface.ToArgb() || color.ToArgb() == Theme.Elevated.ToArgb() || color.ToArgb() == Theme.Inset.ToArgb()) return color;
-            if (color.ToArgb() == Color.FromArgb(244, 248, 251).ToArgb()) return Theme.Canvas;
-            if (color.ToArgb() == Color.FromArgb(248, 250, 254).ToArgb() || color.ToArgb() == Color.FromArgb(246, 249, 250).ToArgb()) return Theme.Inset;
-            if (color.ToArgb() == Color.FromArgb(250, 252, 255).ToArgb() || color.ToArgb() == Color.FromArgb(243, 251, 249).ToArgb()) return Theme.Elevated;
-            if (color.G > color.R + 5 && color.GetBrightness() > 0.8F) return Color.FromArgb(40, 61, 56);
-            return color.GetBrightness() > 0.8F ? Theme.Surface : Theme.Canvas;
+            if (color.ToArgb() == Theme.LightCanvas.ToArgb()) return Theme.Canvas;
+            if (color.ToArgb() == Theme.LightInset.ToArgb()) return Theme.Inset;
+            if (color.ToArgb() == Theme.LightSelected.ToArgb()) return Theme.Selected;
+            return color == Color.White ? Theme.Surface : color;
         }
         static Color DarkText(Color color)
         {
             if (color == Color.Transparent || color.IsEmpty || color.A == 0) return color;
             if (color.ToArgb() == Theme.Ink.ToArgb() || color.ToArgb() == Theme.Muted.ToArgb() || color.ToArgb() == Theme.Green.ToArgb() || color.ToArgb() == Color.White.ToArgb()) return color;
-            if (color.ToArgb() == Color.FromArgb(83, 105, 110).ToArgb()) return Theme.Muted;
+            if (color.ToArgb() == Theme.LightMuted.ToArgb()) return Theme.Muted;
             if (color.R > color.G * 1.3 && color.R > color.B * 1.3) return Color.FromArgb(255, 155, 130);
             if (color.G > color.R * 1.2 && color.G > color.B * 0.95) return Theme.Green;
             return color.GetBrightness() > 0.55F ? Theme.Muted : Theme.Ink;
@@ -487,12 +476,13 @@ namespace CampusConnect
             try { if (retryOnStartup) Validation.Check(settings, true); else SaveCurrent(true); }
             catch (Exception ex) { ShowFailure(ex); return; }
             busy = true;
+            onlineConfirmed = false;
             if (nearbyChoose != null) nearbyChoose.Enabled = false;
             portalAuthenticated = false;
             fields.Enabled = false;
             connect.Enabled = save.Enabled = navSettings.Enabled = false;
+            connect.Visible = false;
             cancel.Visible = true;
-            stepWifi.ForeColor = stepPortal.ForeColor = stepOnline.ForeColor = Muted;
             operation = new CancellationTokenSource();
             var token = operation.Token;
             try
@@ -521,7 +511,15 @@ namespace CampusConnect
                 operation.Dispose();
                 operation = null;
                 busy = false;
-                if (!closing) { fields.Enabled = true; connect.Enabled = save.Enabled = navSettings.Enabled = true; cancel.Visible = false; connect.Text = "连接网络"; if (nearbyChoose != null) nearbyChoose.Enabled = !nearbyScanning && nearbyList.SelectedItems.Count == 1; }
+                if (!closing)
+                {
+                    fields.Enabled = true;
+                    connect.Enabled = save.Enabled = navSettings.Enabled = true;
+                    cancel.Visible = false;
+                    connect.Text = onlineConfirmed ? "重新连接" : "连接网络";
+                    connect.Visible = true;
+                    if (nearbyChoose != null) nearbyChoose.Enabled = !nearbyScanning && nearbyList.SelectedItems.Count == 1;
+                }
             }
         }
         // Wi-Fi 就绪通常在一分钟内，给足余量但不要永远空转：不在校园网时（例如在家）
@@ -579,7 +577,6 @@ namespace CampusConnect
             if (monitorRetry && !MonitorNetworkAllowed()) throw new NetworkChangedException();
             SetStatus("正在连接", "正在连接校园 Wi-Fi，请稍候…", false);
             WriteLog(String.IsNullOrEmpty(settings.Ssid) ? "使用当前网络。" : "正在连接指定 Wi-Fi。");
-            stepWifi.ForeColor = Teal;
             await Wifi.ConnectAsync(settings.Ssid, settings.ProfileName, token, monitorRetry ? (Func<bool>)MonitorNetworkAllowed : null);
             token.ThrowIfCancellationRequested();
             WriteLog("Wi-Fi 连接步骤完成，检查当前网络。");
@@ -587,7 +584,6 @@ namespace CampusConnect
             if (monitorRetry && !MonitorNetworkAllowed()) throw new NetworkChangedException();
             if (online) { MarkOnline("当前网络已可访问互联网，无需重复认证。"); return ConnectResult.Online; }
             SetStatus("正在认证", "正在打开学校认证页面并填写账号密码…", false);
-            stepPortal.ForeColor = Teal;
             await EnsureBrowserAsync();
             token.ThrowIfCancellationRequested();
             await NavigateAsync(settings.PortalUrl, token);
@@ -612,7 +608,7 @@ namespace CampusConnect
                     lastState = report.State;
                 }
                 if (report.State == "error") throw new PortalRejectedException(Redact(report.Message));
-                if (report.State == "submitted") { submitted = true; stepOnline.ForeColor = Teal; }
+                if (report.State == "submitted") submitted = true;
                 if (report.State == "manual" || report.State == "redirect" || (report.State == "missing" && DateTime.UtcNow > deadline.AddSeconds(-50)))
                 {
                     if (!manual) NotifyAttention("认证页面需要操作，请打开程序查看。");
@@ -624,24 +620,27 @@ namespace CampusConnect
                 if (report.State == "portal-online")
                 {
                     SetStatus("账号已在线", "认证页显示已在线，正在检查互联网访问。", false);
-                    stepOnline.ForeColor = Teal;
                 }
                 await Task.Delay(1500, token);
             }
             tabs.SelectedTab = browserTab;
-            SetStatus("尚未确认联网", "未能通过网络连通检查。请查看认证页是否需要选择运营商、填写验证码或显示错误；完成后可点击重试。", true);
+            SetStatus("尚未确认联网", "请在“认证页面”检查验证码和运营商，完成后再试。", true);
             WriteLog("认证等待结束，未能确认互联网可用。网络检测服务不可达时，也可能出现此状态。");
             return manual ? ConnectResult.NeedsManual : ConnectResult.Transient;
         }
+        void ShowConnected(string description, string timestamp, bool authenticated)
+        {
+            SetStatus(ConnectedTitle, description, false);
+            onlineConfirmed = true;
+            connect.Text = "重新连接";
+            accountValue.Text = authenticated ? "已认证" : "无需认证";
+            recentValue.Text = timestamp;
+        }
         void MarkOnline(string description)
         {
-            SetStatus("已连接，可以上网", description, false);
-            connectionValue.Text = "已联网";
-            accountValue.Text = portalAuthenticated ? "已认证" : "无需认证";
             settings.LastConnected = DateTime.Now.ToString("MM-dd HH:mm:ss");
-            recentValue.Text = settings.LastConnected.Replace(" ", "\n");
+            ShowConnected(description, settings.LastConnected, portalAuthenticated);
             try { SettingsStore.Save(settings); } catch (Exception) { WriteLog("网络已连接，但最近连接时间未能保存。"); }
-            stepWifi.ForeColor = stepPortal.ForeColor = stepOnline.ForeColor = Teal;
             monitorArmed = settings.MonitorConnection && !String.IsNullOrWhiteSpace(settings.Ssid);
             failedProbes = 0;
             WriteLog(description);
@@ -724,15 +723,21 @@ namespace CampusConnect
         }
         void ShowAdvanced()
         {
-            using (var dialog = new Form { Text = "设置", ClientSize = new Size(602, Math.Min(610, Screen.FromControl(this).WorkingArea.Height - 88)), FormBorderStyle = FormBorderStyle.FixedDialog,
-                StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, Font = Theme.Font(16), BackColor = Color.White })
+            using (var dialog = new Form { Text = "设置", ClientSize = new Size(626, Math.Min(516, Screen.FromControl(this).WorkingArea.Height - 88)), FormBorderStyle = FormBorderStyle.FixedDialog,
+                StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, Font = Theme.Font(16), Icon = Icon,
+                Padding = new Padding(12, 12, 12, 0), BackColor = Theme.Canvas, ForeColor = Theme.Ink })
             {
-                var pages = new PageDeck { Dock = DockStyle.Fill, Padding = new Padding(16, 8, 16, 0) };
+                var card = new Card { Raised = true, Radius = 16, Dock = DockStyle.Fill, Padding = new Padding(18, 9, 18, 14) };
+                var pages = new PageDeck { Dock = DockStyle.Fill };
                 var general = new Panel { Text = "连接", BackColor = Color.White };
                 var appearancePage = new Panel { Text = "外观", BackColor = Color.White };
                 var logs = new Panel { Text = "日志", BackColor = Color.White };
-                pages.AddPage(general, "wifi"); pages.AddPage(appearancePage, "settings"); pages.AddPage(logs, "clock"); dialog.Controls.Add(pages);
-                var panel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16, 8, 16, 12), ColumnCount = 1, RowCount = 0 };
+                pages.AddPage(general, "wifi");
+                pages.AddPage(appearancePage, "settings");
+                pages.AddPage(logs, "clock");
+                card.Controls.Add(pages);
+                dialog.Controls.Add(card);
+                var panel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 0, 8, 8), ColumnCount = 1, RowCount = 0 };
                 general.AutoScroll = true;
                 general.Controls.Add(panel);
                 var profile = new TextBox { Text = pendingProfile ?? settings.ProfileName };
@@ -740,14 +745,18 @@ namespace CampusConnect
                 var secretSelector = new TextBox { Text = settings.PasswordSelector };
                 var loginSelector = new TextBox { Text = settings.LoginSelector };
                 var provider = new TextBox { Text = settings.Provider ?? "" };
-                AddRow(panel, LabelText("连接偏好", 15, true), 40);
-                var monitor = new CheckBox { Text = "断线后自动重连指定校园 Wi-Fi", Checked = settings.MonitorConnection, Dock = DockStyle.Fill, Font = Theme.Font(16), Margin = Padding.Empty };
-                AddRow(panel, monitor, 40);
-                ConfigField(panel, "Windows Wi-Fi 配置名称（与网络名相同时留空）", profile);
+                AddRow(panel, LabelText("连接偏好", 15, true), 36);
+                var monitor = new ToggleSwitch { Text = "断线后自动重连指定校园 Wi-Fi", Checked = settings.MonitorConnection, Font = Theme.Font(16) };
+                AddRow(panel, monitor, 34);
+                var reconnectNote = LabelText("手动切换到其他网络时，程序会暂停重连。");
+                reconnectNote.ForeColor = Muted;
+                AddRow(panel, reconnectNote, 24);
+                AddRow(panel, new Panel(), 12);
+                ConfigField(panel, "Windows Wi-Fi 配置名称（与网络名相同时留空）", profile, null, "wifi");
                 AddRow(panel, new Panel(), 8);
-                ConfigField(panel, "运营商名称（按认证页面填写，可留空）", provider);
-                AddRow(panel, new Panel(), 16);
-                var toggleSelectors = new ActionButton { Width = 218, Height = 38, Anchor = AnchorStyles.Left };
+                ConfigField(panel, "运营商名称（按认证页面填写，可留空）", provider, null, "globe");
+                AddRow(panel, new Panel(), 12);
+                var toggleSelectors = new ActionButton { IconName = "settings", Width = 194, Height = 37, Anchor = AnchorStyles.Left };
                 AddRow(panel, toggleSelectors, 46);
                 var selectors = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Margin = Padding.Empty };
                 ConfigField(selectors, "账号输入框 CSS 选择器（如 #username）", accountSelector);
@@ -764,18 +773,30 @@ namespace CampusConnect
                     toggleSelectors.Invalidate();
                 };
                 showSelectors();
-                toggleSelectors.Click += (sender, e) => { expanded = !expanded; showSelectors(); };
-                var appearancePanel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 8, 16, 12), ColumnCount = 1, RowCount = 0 };
+                toggleSelectors.Click += (sender, e) =>
+                {
+                    expanded = !expanded;
+                    showSelectors();
+                    if (expanded) general.ScrollControlIntoView(loginSelector);
+                };
+                var appearancePanel = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(8, 0, 8, 8), ColumnCount = 1, RowCount = 0 };
+                appearancePage.AutoScroll = true;
                 appearancePage.Controls.Add(appearancePanel);
                 AddRow(appearancePanel, LabelText("主题外观", 15, true), 40);
-                bool darkSelected = settings.Appearance == "dark";
+                bool darkSelected = Theme.Dark;
                 var choices = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
                 var lightChoice = new ThemeChoice(false) { Checked = !darkSelected, Margin = new Padding(0, 4, 14, 0) };
                 var darkChoice = new ThemeChoice(true) { Checked = darkSelected, Margin = new Padding(0, 4, 0, 0) };
-                choices.Controls.Add(lightChoice); choices.Controls.Add(darkChoice); AddRow(appearancePanel, choices, 122);
+                choices.Controls.Add(lightChoice);
+                choices.Controls.Add(darkChoice);
+                AddRow(appearancePanel, choices, 210);
                 var done = new ActionButton { Text = "应用设置", Primary = true, IconName = "save", Size = new Size(138, 40), Margin = Padding.Empty };
-                var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 64, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(24, 10, 24, 10), BackColor = Color.White };
-                actions.Controls.Add(done); dialog.Controls.Add(actions);
+                var dismiss = new ActionButton { Text = "取消", Size = new Size(94, 40), Margin = new Padding(0, 0, 10, 0), DialogResult = DialogResult.Cancel };
+                var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 66, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(4, 8, 4, 12) };
+                actions.Controls.Add(done);
+                actions.Controls.Add(dismiss);
+                dialog.Controls.Add(actions);
+                dialog.CancelButton = dismiss;
                 done.Click += (sender, e) =>
                 {
                     string oldProfile = settings.ProfileName, oldAccount = settings.UsernameSelector, oldSecret = settings.PasswordSelector;
@@ -794,7 +815,7 @@ namespace CampusConnect
                         settings.Provider = provider.Text.Trim();
                         settings.MonitorConnection = monitor.Checked;
                         SaveCurrent(false);
-                        monitorArmed = settings.MonitorConnection && connectionValue.Text == "已联网" && !String.IsNullOrWhiteSpace(settings.Ssid);
+                        monitorArmed = settings.MonitorConnection && onlineConfirmed && !String.IsNullOrWhiteSpace(settings.Ssid);
                         failedProbes = 0;
                         ApplyAppearance(settings.Appearance == "dark");
                         dialog.DialogResult = DialogResult.OK;
@@ -808,14 +829,25 @@ namespace CampusConnect
                         MessageBox.Show(dialog, "无法保存设置：" + ex.Message, "设置", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 };
-                logs.Padding = new Padding(16, 8, 16, 12);
-                var logText = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(248, 250, 254), Font = Theme.Font(15) };
-                var logHolder = new Card { Dock = DockStyle.Fill, Fill = Color.FromArgb(248, 250, 254), Radius = 8, Padding = new Padding(12) };
+                logs.Padding = new Padding(8, 0, 8, 0);
+                var logText = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Theme.LightInset, Font = Theme.Font(15) };
+                var logHolder = new Card { Dock = DockStyle.Fill, Fill = Theme.LightInset, Radius = 9, Padding = new Padding(12) };
                 logHolder.Controls.Add(logText);
                 var logActions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 54, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 10, 0, 0), BackColor = Color.White };
                 var clear = new ActionButton { Text = "清除日志", Size = new Size(110, 38), Margin = Padding.Empty };
                 var refresh = new ActionButton { Text = "刷新", Size = new Size(90, 38), Margin = new Padding(0, 0, 10, 0) };
-                Action loadLog = () => { try { logText.Text = String.IsNullOrEmpty(screenshot) ? LogStore.Read() : ""; logText.SelectionStart = logText.TextLength; logText.ScrollToCaret(); } catch (Exception ex) { MessageBox.Show(dialog, "无法读取日志：" + ex.Message); } };
+                Action loadLog = () =>
+                {
+                    try
+                    {
+                        string entries = String.IsNullOrEmpty(screenshot) ? LogStore.Read() : "";
+                        clear.Enabled = entries.Length > 0;
+                        logText.Text = clear.Enabled ? entries : "暂无运行日志";
+                        logText.SelectionStart = logText.TextLength;
+                        logText.ScrollToCaret();
+                    }
+                    catch (Exception ex) { MessageBox.Show(dialog, "无法读取日志：" + ex.Message); }
+                };
                 refresh.Click += (sender, e) => loadLog();
                 clear.Click += (sender, e) =>
                 {

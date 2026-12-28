@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -90,12 +89,12 @@ namespace CampusConnect
         public static readonly string FilePath = Path.Combine(DirectoryPath, "settings.json");
         public static string Protect(string password)
         {
-            return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), null, DataProtectionScope.CurrentUser));
+            return NativeCore.ProtectPassword(password);
         }
         public static string Unprotect(string encrypted)
         {
             if (String.IsNullOrEmpty(encrypted)) return "";
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(encrypted), null, DataProtectionScope.CurrentUser));
+            return NativeCore.UnprotectPassword(encrypted);
         }
         public static Settings Load()
         {
@@ -108,16 +107,7 @@ namespace CampusConnect
         public static void Save(Settings settings, string destination = null)
         {
             settings.EncryptedPassword = Protect(settings.Password ?? "");
-            var path = destination ?? FilePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                File.WriteAllText(temporary, Json.Write(settings), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
-            }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            NativeCore.ReplaceConfig(destination ?? FilePath, Json.Write(settings));
         }
     }
 
@@ -166,21 +156,20 @@ namespace CampusConnect
     // 抽成纯函数是为了能直接用 CoreTests 覆盖，不必真的把网络弄断。
     public static class RetryPolicy
     {
-        public static readonly TimeSpan Limit = TimeSpan.FromMinutes(30);
         public static int DelaySeconds(int attempt)
         {
             if (attempt < 1) throw new ArgumentOutOfRangeException("attempt");
-            return Math.Min(5 << Math.Min(attempt - 1, 4), 60);
+            return NativeCore.cc_retry_delay_seconds(attempt);
         }
-        public static bool Expired(TimeSpan elapsed) { return elapsed > Limit; }
-        public static bool WaitForStartupWifi(TimeSpan elapsed) { return elapsed < TimeSpan.FromMinutes(2); }
+        public static bool Expired(TimeSpan elapsed) { return NativeCore.cc_retry_expired(elapsed.TotalSeconds) != 0; }
+        public static bool WaitForStartupWifi(TimeSpan elapsed) { return NativeCore.cc_wait_for_startup_wifi(elapsed.TotalSeconds) != 0; }
     }
 
     public static class LaunchPolicy
     {
         public static bool ShouldConnect(bool preview, bool autostart, bool autoConnect, bool hasCredentials)
         {
-            return !preview && hasCredentials && (autostart || autoConnect);
+            return NativeCore.cc_should_connect(preview ? 1 : 0, autostart ? 1 : 0, autoConnect ? 1 : 0, hasCredentials ? 1 : 0) != 0;
         }
     }
 
@@ -188,11 +177,11 @@ namespace CampusConnect
     {
         public static bool ShouldReconnect(bool enabled, bool armed, NetworkScope scope, int consecutiveFailures)
         {
-            return enabled && armed && (scope == NetworkScope.Campus || scope == NetworkScope.Disconnected) && consecutiveFailures >= 2;
+            return NativeCore.cc_should_reconnect(enabled ? 1 : 0, armed ? 1 : 0, (int)scope, consecutiveFailures) != 0;
         }
     }
 
-    public enum NetworkScope { Campus, Disconnected, Other, Unknown }
+    public enum NetworkScope { Campus = 0, Disconnected = 1, Other = 2, Unknown = 3 }
 
     public static class NetworkContext
     {

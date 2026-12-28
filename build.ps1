@@ -15,6 +15,32 @@ if (-not (Test-Path -LiteralPath (Join-Path $sdk 'lib\net462\Microsoft.Web.WebVi
     throw 'Missing WebView2 SDK. Extract Microsoft.Web.WebView2 1.0.2903.40 into vendor\webview2 first. See README.md.'
 }
 New-Item -ItemType Directory -Path 'dist','artifacts','artifacts\build' -Force | Out-Null
+$rustTarget = 'x86_64-pc-windows-msvc'
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw 'Missing Rust/Cargo. Install the stable x64 MSVC Rust toolchain and Windows SDK. See README.md.'
+}
+Push-Location -LiteralPath (Join-Path $PSScriptRoot 'native')
+try {
+    & cargo test --locked --target $rustTarget
+    if ($LASTEXITCODE -ne 0) { throw 'Rust core tests failed.' }
+    # Keep local toolchain and build paths out of published Rust diagnostics.
+    $rustRoot = & rustc --print sysroot
+    if ($LASTEXITCODE -ne 0 -or -not $rustRoot) { throw 'Could not locate the Rust toolchain.' }
+    $pathFlags = @(
+        "--remap-path-prefix=$env:USERPROFILE=/user",
+        "--remap-path-prefix=$PSScriptRoot=/campus-connect",
+        "--remap-path-prefix=$rustRoot=/rust"
+    )
+    $rustConfig = Join-Path $PSScriptRoot 'artifacts\build\paths.toml'
+    $configText = "target.$rustTarget.rustflags = " + (ConvertTo-Json -InputObject $pathFlags -Compress)
+    [IO.File]::WriteAllText($rustConfig, $configText, (New-Object Text.UTF8Encoding($false)))
+    & cargo --config $rustConfig build --locked --release --target $rustTarget
+    if ($LASTEXITCODE -ne 0) { throw 'Rust core build failed.' }
+    & '.\bundle-licenses.ps1' -Output (Join-Path $PSScriptRoot 'dist\RUST-LICENSES.txt')
+    Copy-Item -LiteralPath "target\$rustTarget\release\campus_connect_core.dll" -Destination (Join-Path $PSScriptRoot 'dist')
+} finally {
+    Pop-Location
+}
 # VERSION is the single source of truth, so the version reaches C# through a generated file.
 # 必须写入 AssemblyFileVersion：否则 exe 属性里的版本是 0.0.0.0，出问题时无法确认用户装的是哪一版。
 $generated = Join-Path $PSScriptRoot 'artifacts\build\Version.g.cs'

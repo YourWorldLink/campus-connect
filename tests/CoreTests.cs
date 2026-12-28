@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using CampusConnect;
 
@@ -41,7 +42,12 @@ static class CoreTests
             var encrypted = SettingsStore.Protect(settings.Password);
             Check(encrypted != settings.Password && !encrypted.Contains("秘密"), "DPAPI ciphertext");
             Check(SettingsStore.Unprotect(encrypted) == settings.Password, "DPAPI decrypt round trip");
-            string path = Path.GetFullPath(Path.Combine("artifacts", "test-settings.json"));
+            var legacyBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(settings.Password), null, DataProtectionScope.CurrentUser);
+            Check(SettingsStore.Unprotect(Convert.ToBase64String(legacyBytes)) == settings.Password, "Rust reads passwords protected by the previous release");
+            var restoredByLegacy = ProtectedData.Unprotect(Convert.FromBase64String(encrypted), null, DataProtectionScope.CurrentUser);
+            Check(Encoding.UTF8.GetString(restoredByLegacy) == settings.Password, "previous release reads passwords protected by Rust");
+            Check(SettingsStore.Unprotect(SettingsStore.Protect("")) == "", "DPAPI empty password round trip");
+            string path = Path.GetFullPath(Path.Combine("artifacts", "示例配置", "test-settings.json"));
             SettingsStore.Save(settings, path);
             string saved = File.ReadAllText(path);
             Check(!saved.Contains("not-code") && !saved.Contains("秘密"), "plaintext password absent on disk");
@@ -50,7 +56,7 @@ static class CoreTests
             settings.Username = "updated";
             SettingsStore.Save(settings, path);
             Check(Json.Read<Settings>(File.ReadAllText(path)).Username == "updated", "atomic config replacement");
-            Check(!Directory.GetFiles(Path.GetDirectoryName(path), "test-settings.json.*.tmp").Any(), "no temporary secret files");
+            Check(!Directory.GetFiles(Path.GetDirectoryName(path), "*.tmp").Any(), "no temporary config files");
             Check(Validation.QuoteArgument("School WiFi") == "\"School WiFi\"", "quote SSID with spaces");
             Check(Validation.QuoteArgument("school\"wifi") == "\"school\\\"wifi\"", "escape quote in SSID");
             Check(Validation.QuoteArgument("wifi\\") == "\"wifi\\\\\"", "escape trailing backslash");

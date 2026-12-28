@@ -2,15 +2,16 @@
 
 Windows 校园网连接工具，支持连接已保存的 Wi-Fi，并自动填写深澜 SRun 认证页面。
 
-![校园网一键连接 1.3.5 全屏截图，左侧是连接配置，右侧是连接状态和运行记录](docs/screenshot.png)
+![校园网一键连接全屏截图，左侧是连接配置，右侧是连接状态和运行记录](docs/screenshot.png)
 
-截图中的 Wi-Fi 名称、认证网址、账号和密码均为示例。
+截图采用示例配置，连接状态、时间和运行记录均为模拟数据。
 
-## 1.3.5 更新
+## 1.3.7 界面更新
 
-- 连接配置位于左侧，右侧可查看连接状态、附近 Wi-Fi、运行记录和认证页面。
-- 修复从深色切回浅色时，部分区域仍显示深色背景的问题。
-- 设置中可预览浅色和深色主题，按需展开高级认证选项。
+- 左侧配置与右侧面板随窗口大小对齐，顶部集中显示连接状态，最近连接时间精确到秒。
+- 自动连接、开机启动和断线重连使用独立开关。设置中可预览浅色和深色主题。
+- 修复开关重绘时残留输入框边框、图标和文字的问题。
+- 在运行记录中查看连接进度，切换到「附近 Wi-Fi」选择网络，或在「认证页面」完成手动操作。
 
 ## 功能
 
@@ -69,12 +70,16 @@ Windows 10 或 11（64 位）、.NET Framework 4.7.2 或更高版本，以及 [M
 
 ## 构建
 
-将 WebView2 SDK 1.0.2903.40 解压到 `vendor/webview2/`，然后在项目目录运行：
+从源码构建需要 Rust 1.85 或更新版本的 `x86_64-pc-windows-msvc` 工具链、MSVC C++ 构建工具和 Windows SDK。将 WebView2 SDK 1.0.2903.40 解压到 `vendor/webview2/`，然后在项目目录运行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-构建结果位于 `dist/`，脚本会运行核心及渲染测试并更新 README 截图。需要安装包时，依次运行 `package.ps1` 和 `make-installer.ps1`；安装包构建还需要将 NSIS 放在 `vendor/nsis/`。
+构建结果位于 `dist/`。脚本会编译并测试 `native/` 下的 Rust 核心，再运行 Windows 界面测试并更新 README 截图。可以用 `verify-ui.ps1` 单独运行 WebView2 认证集成测试。
+
+Rust 核心负责通过 Windows DPAPI 保护密码、替换配置文件，以及判断自动连接和重试时机。程序沿用原来的 JSON 配置格式，界面和认证流程仍由 WinForms 与 WebView2 提供。
+
+需要安装包时，依次运行 `package.ps1` 和 `make-installer.ps1`。安装包构建还需要将 NSIS 放在 `vendor/nsis/`。便携版需保留程序同目录的 DLL。
 
 版本号由根目录的 `VERSION` 文件管理。第三方组件和图标的许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 和 [ICON-SOURCES.md](ICON-SOURCES.md)。本仓库源码尚未附许可证。

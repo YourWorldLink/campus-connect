@@ -8,6 +8,21 @@ static class RenderingTests
 {
     sealed class ProbeButton : ActionButton
     {
+        // A checkbox can receive a foreground-only paint with a reused buffer.
+        public void CheckSwitchPaint(ToggleSwitch toggle)
+        {
+            using (var bitmap = new Bitmap(toggle.Width, toggle.Height))
+            using (var graphics = Graphics.FromImage(bitmap))
+            using (var args = new PaintEventArgs(graphics, toggle.ClientRectangle))
+            {
+                graphics.Clear(Color.Magenta);
+                InvokePaint(toggle, args);
+                foreach (var point in new[] { new Point(12, 3), new Point(200, 20), new Point(85, toggle.Height - 3) })
+                    if (bitmap.GetPixel(point.X, point.Y).ToArgb() != Theme.Surface.ToArgb())
+                        throw new Exception("Startup switch retained previous control pixels at " + point);
+            }
+        }
+
         public void State(string state)
         {
             Enabled = state != "disabled";
@@ -57,6 +72,28 @@ static class RenderingTests
         }
     }
 
+    static void CheckTimeline()
+    {
+        using (var host = new Form { ClientSize = new Size(520, 232), ShowInTaskbar = false, Opacity = 0 })
+        using (var timeline = new TimelineLog { Dock = DockStyle.Fill })
+        {
+            host.Controls.Add(timeline);
+            host.Show();
+            for (int i = 0; i < 6; i++) timeline.Add("08:00:00", "Wi-Fi 连接步骤完成，检查当前网络。");
+            if (timeline.VerticalScroll.Visible)
+                throw new Exception("The compact log clips an ordinary six-step connection.");
+
+            timeline.Add("08:01:00", "请检查配置并重试。" + new string('示', 80));
+            if (!timeline.VerticalScroll.Visible ||
+                timeline.ClientSize.Height - timeline.AutoScrollPosition.Y < timeline.AutoScrollMinSize.Height - 2)
+                throw new Exception("The latest wrapped entry was not brought into view.");
+            timeline.AutoScrollPosition = Point.Empty;
+            timeline.Add("08:02:00", "正在重试。");
+            if (timeline.AutoScrollPosition.Y != 0)
+                throw new Exception("New messages interrupted the user reading older entries.");
+        }
+    }
+
     [STAThread]
     static int Main()
     {
@@ -102,6 +139,24 @@ static class RenderingTests
             Console.WriteLine("PASS " + checks + " rendering states: rounded/ pill, primary/ secondary, hover/ press/ disabled/ selected, resized, custom parent artwork and WM_PRINT");
             CheckThemeSwitch();
             Console.WriteLine("PASS dark startup and repeated theme switches restore all light control colors");
+            CheckTimeline();
+            Console.WriteLine("PASS compact timeline layout, latest record visibility and manual scrolling");
+            using (var probe = new ProbeButton())
+            using (var toggle = new ToggleSwitch { Size = new Size(356, 42), Text = "开机时自动启动本工具" })
+            {
+                foreach (bool dark in new[] { false, true, false })
+                {
+                    Theme.Dark = dark;
+                    foreach (bool enabled in new[] { true, false })
+                    foreach (bool active in new[] { true, false })
+                    {
+                        toggle.Enabled = enabled;
+                        toggle.Checked = active;
+                        probe.CheckSwitchPaint(toggle);
+                    }
+                }
+            }
+            Console.WriteLine("PASS switch clears stale text in both themes, enabled and disabled");
             return 0;
         }
         catch (Exception ex) { Console.WriteLine(ex); return 1; }

@@ -43,7 +43,7 @@ Windows 保存的 Wi-Fi 配置名称与 SSID 不同时，可在同一页指定�
 运行要求：Windows 10/11 64 位、.NET Framework 4.7.2 或更新、WebView2 Evergreen Runtime。
 若缺少 WebView2，请从微软安装：https://developer.microsoft.com/microsoft-edge/webview2/#download-section
 无需安装 Python、Node.js，不需要管理员权限。桌面快捷方式指向本目录，移动文件夹后需重新创建快捷方式。
-请保留 CampusConnect.exe、三个 DLL 和 campus.ico 在同一文件夹。
+请保留 CampusConnect.exe、随附的 DLL 和 campus.ico 在同一文件夹。
 
 安装与卸载
 使用安装包安装时，程序位于 %LOCALAPPDATA%\Programs\CampusConnect，全程不需要管理员权限。
@@ -52,5 +52,5 @@ Windows 保存的 Wi-Fi 配置名称与 SSID 不同时，可在同一页指定�
 账号与配置始终保存在 %LOCALAPPDATA%\CampusConnect，与程序目录分开，因此重装或更换安装位置都不会丢失。
 
 源码与构建
-项目提供完整 C# 源码，构建说明和测试方法见项目根目录 README.md。
-WebView2 组件许可证见 WebView2-LICENSE.txt。
+项目提供 C# 和 Rust 源码，构建说明和测试方法见项目根目录 README.md。
+WebView2 和 Rust 组件许可证分别见 WebView2-LICENSE.txt 和 RUST-LICENSES.txt。

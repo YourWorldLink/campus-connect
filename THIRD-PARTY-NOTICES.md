@@ -77,3 +77,7 @@ WebView2 **运行时**由用户机器上的 Microsoft Edge WebView2 Evergreen Ru
 ## 微软、深澜等名称
 
 "Microsoft"、"Edge"、"WebView2" 为微软公司商标；"深澜"/"SRun" 为其权利人商标。本文件仅作事实性描述，不表示任何形式的关联、赞助或背书。
+
+## Rust 核心
+
+分发目录中的 `campus_connect_core.dll` 使用 Cargo 管理的第三方依赖。依赖版本记录在 `native/Cargo.lock` 中，Windows 构建随附 `RUST-LICENSES.txt`。
